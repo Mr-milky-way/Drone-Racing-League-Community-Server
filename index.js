@@ -4498,40 +4498,49 @@ app.get('/leaderboards/', badTokenAuthv2, (req, res) => {
         normalizedQuery.match_id = req.query.match
         normalizedQuery
     }
-    console.log(normalizedQuery)
+    
     const keys = Object.keys(normalizedQuery);
     const conditions = keys.map(key => `${key} = ?`);
     const values = Object.values(normalizedQuery);
 
+    const where = `WHERE ${conditions.join(' AND ')}`;
 
-    db.all(`SELECT l.*,
-                COALESCE(p.player_id, l.player_id) AS player_id,
-                COALESCE(p.profile_name, l.profile_name) AS profile_name,
-                COALESCE(p.profile_photo_url, l.profile_thumb) AS profile_thumb,
-                COALESCE(p.profile_color, l.profile_color) AS profile_color
-                FROM leaderboard l LEFT JOIN profilestatemodel p ON p.player_id = l.player_id WHERE ${conditions.join(' AND ')} ORDER BY score ASC LIMIT ? OFFSET ?`, [...values, limit, offset], (err, row) => {
-        console.log(`SELECT * FROM leaderboard l LEFT JOIN profilestatemodel p ON p.player_id = l.player_id WHERE ${conditions.join(' AND ')} ORDER BY score ASC LIMIT ? OFFSET ?`, ...values, limit, offset)
-        if (err || row.length === 0) {
-            console.error("Error fetching leaderboard:", err);
-            res.status(200).json({
-                success: true, data: {
-                    "leaderboard": [],
-                    "pagging": { "page": page, "limit": limit, "total": 2 }
+    const countSql = `SELECT COUNT(*) AS totalRows FROM leaderboard l ${where}`;
+
+    const dataSql = `SELECT l.*,
+    COALESCE(p.player_id, l.player_id) AS player_id,
+    COALESCE(p.profile_name, l.profile_name) AS profile_name,
+    COALESCE(p.profile_photo_url, l.profile_thumb) AS profile_thumb,
+    COALESCE(p.profile_color, l.profile_color) AS profile_color
+    FROM leaderboard l 
+    LEFT JOIN profilestatemodel p ON p.player_id = l.player_id ${where}
+    ORDER BY score ASC LIMIT ? OFFSET ?`;
+
+    db.get(countSql, [...values], (err, countResult) => {
+        const totalRows = countResult.totalRows;
+        const totalPages = Math.ceil(totalRows / limit);
+        db.all(dataSql, [...values, limit, offset], (err, row) => {
+            if (err || row.length === 0) {
+                res.status(200).json({
+                    success: true, data: {
+                        "leaderboard": [],
+                        "pagging": { "page": page, "limit": limit, "total": 1 }
+                    }
+                });
+            } else {
+                let jsondata = []
+                for (let i = 0; i < row.length; i++) {
+                    let data = mapLeaderboardSqlToJson(row, i)
+                    jsondata.push(data)
                 }
-            });
-        } else {
-            let jsondata = []
-            for (let i = 0; i < row.length; i++) {
-                let data = mapLeaderboardSqlToJson(row, i)
-                jsondata.push(data)
+                res.status(200).json({
+                    success: true, data: {
+                        "leaderboard": jsondata,
+                        "pagging": { "page": page, "limit": limit, "total": totalPages }
+                    }
+                });
             }
-            res.status(200).json({
-                success: true, data: {
-                    "leaderboard": jsondata,
-                    "pagging": { "page": page, "limit": limit, "total": Math.ceil(row.length / limit) }
-                }
-            });
-        }
+        });
     });
 });
 
